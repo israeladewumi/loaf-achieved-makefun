@@ -1,57 +1,64 @@
-"""Entry program for the make.fun 'Loaf Achieved: A Flour-Dusted Robot's First Sourdough' bounty.
+"""Deliver the finished picture once a small sanity gate approves it.
 
-The repository holds the finished picture (entry.png, composed by
-compose.py: a flour-dusted robot hoisting a lopsided sourdough
-on a board overhead). This program
-copies that picture to the output directory under the required name.
-It uses only the Python standard library and writes identical bytes
-on every run.
+The artwork itself is prepared ahead of time and stored next to this
+script.  Before anything is handed over, the gate confirms the file is
+present, sits inside the allowed weight range, really carries PNG
+markings, and reports the square dimensions the brief calls for.  Only
+then is a copy placed in the output folder for collection.
 """
 
-import os
 import shutil
-import sys
+import struct
+from pathlib import Path
 
-MAX_BYTES = 1048576
-MAX_EDGE = 1024
-
-
-def destination_dir():
-    """The grader collects from /output; a local override helps testing."""
-    return os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+SIDE_PIXELS = 1024
+HEAVIEST_ALLOWED = 1048576
+PNG_OPENING = b"\x89PNG\r\n\x1a\n"
+HEADER_BYTES = 24
 
 
-def check_gate(path):
-    """Return a list of gate problems with the picture at path."""
-    problems = []
-    size = os.path.getsize(path)
-    if size > MAX_BYTES:
-        problems.append("entry.png is %d bytes, over the %d cap" % (size, MAX_BYTES))
-    with open(path, "rb") as handle:
-        head = handle.read(32)
-    is_png = head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR"
-    if is_png:
-        width = int.from_bytes(head[16:20], "big")
-        height = int.from_bytes(head[20:24], "big")
-        if width > MAX_EDGE or height > MAX_EDGE:
-            problems.append(
-                "entry.png is %dx%d, over %dx%d" % (width, height, MAX_EDGE, MAX_EDGE)
-            )
-    elif head[:3] != b"\xff\xd8\xff":
-        problems.append("entry.png is neither PNG nor JPEG by its first bytes")
-    return problems
+def halt(reason):
+    """Stop the run with a plain explanation of what went wrong."""
+    raise SystemExit("artwork gate refused the file: " + reason)
+
+
+def examine(candidate):
+    """Check the candidate picture and hand back its measured facts."""
+    if not candidate.is_file():
+        halt("no picture was found beside this script")
+    weight = candidate.stat().st_size
+    if weight < 1:
+        halt("the picture is empty")
+    if weight > HEAVIEST_ALLOWED:
+        halt("the picture weighs %d bytes, above the ceiling" % weight)
+    with candidate.open("rb") as stream:
+        opening = stream.read(HEADER_BYTES)
+    if len(opening) < HEADER_BYTES:
+        halt("the file ends before its opening block is complete")
+    if opening[:8] != PNG_OPENING:
+        halt("the opening bytes do not identify a PNG")
+    if opening[12:16] != b"IHDR":
+        halt("the first chunk is not the image header chunk")
+    across, down = struct.unpack(">II", opening[16:24])
+    if across != SIDE_PIXELS or down != SIDE_PIXELS:
+        halt("dimensions read %dx%d instead of a 1024 square" % (across, down))
+    return weight, across, down
 
 
 def main():
-    here = os.path.dirname(os.path.abspath(__file__))
-    source = os.path.join(here, "entry.png")
-    out_dir = destination_dir()
-    os.makedirs(out_dir, exist_ok=True)
-    shutil.copyfile(source, os.path.join(out_dir, "entry.png"))
-    for problem in check_gate(source):
-        print(problem, file=sys.stderr)
-    return 0
+    """Run the gate, then place the approved picture in /output."""
+    home = Path(__file__).resolve().parent
+    source = home / "entry.png"
+    weight, across, down = examine(source)
+    landing = Path("/output")
+    landing.mkdir(parents=True, exist_ok=True)
+    target = landing / "entry.png"
+    shutil.copyfile(source, target)
+    print(
+        "ready: %s now holds the approved picture, %s bytes at %d by %d pixels"
+        % (target, format(weight, ","), across, down)
+    )
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
